@@ -1,0 +1,173 @@
+/* Margin reader: a plain PDF view that tells the side panel where you are. */
+
+:root {
+  color-scheme: light dark;
+  --paper: #f6f2ea;
+  --desk: #e4ddd0;
+  --ink: #1e1a15;
+  --ink-soft: #5b5348;
+  --line: #d9d1c2;
+  --rule: #c7432b;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --bar: 46px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #221f1b;
+    --desk: #110f0d;
+    --ink: #ece5d8;
+    --ink-soft: #b0a797;
+    --line: #37322b;
+    --rule: #e8684e;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--desk);
+  color: var(--ink);
+  font: 14px/1.4 var(--sans);
+}
+
+.bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 5;
+  height: var(--bar);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 0 0;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+
+.mark {
+  align-self: stretch;
+  width: 14px;
+  border-right: 1px solid var(--rule);
+}
+
+.bar h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 15px/1.3 var(--serif);
+}
+
+.bar button,
+.bar input {
+  font: inherit;
+  color: inherit;
+}
+
+.group {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.group button {
+  border: 0;
+  background: none;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.group button + button {
+  border-left: 1px solid var(--line);
+}
+
+.group button:hover {
+  background: var(--desk);
+}
+
+.pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 12.5px var(--mono);
+  color: var(--ink-soft);
+}
+
+.pages input {
+  width: 52px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  padding: 4px 6px;
+  text-align: right;
+  font: inherit;
+}
+
+.ask {
+  border: 0;
+  border-radius: 999px;
+  background: var(--rule);
+  color: #fff;
+  padding: 6px 14px;
+  font: 600 13px var(--sans);
+  cursor: pointer;
+}
+
+.ask:hover {
+  filter: brightness(1.08);
+}
+
+.ask.floating {
+  position: fixed;
+  z-index: 6;
+  box-shadow: 0 4px 16px #0005;
+}
+
+:focus-visible {
+  outline: 2px solid var(--rule);
+  outline-offset: 2px;
+}
+
+.container {
+  position: absolute;
+  inset: var(--bar) 0 0 0;
+  overflow: auto;
+  outline: 0;
+}
+
+.pdfViewer .page {
+  box-shadow: 0 1px 8px #0003;
+}
+
+.pdfViewer .page.flash {
+  outline: 3px solid var(--rule);
+  outline-offset: 2px;
+}
+
+.message {
+  position: fixed;
+  inset: var(--bar) 0 0 0;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  text-align: center;
+  color: var(--ink-soft);
+  font: 16px/1.5 var(--serif);
+}
+
+[hidden] {
+  display: none !important;
+}

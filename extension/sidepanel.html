@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Margin</title>
+    <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="top">
+        <button id="doc-button" class="doc-chip" type="button" title="Your reading list">
+          <span class="doc-kind" id="doc-kind">—</span>
+          <span class="doc-title" id="doc-title">Nothing loaded</span>
+          <svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
+        </button>
+        <button id="add-button" class="icon-btn" type="button" title="Add something to read" aria-label="Add something to read">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+        </button>
+        <button id="settings-button" class="icon-btn" type="button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3 6h8M15 6h2M3 14h2M9 14h8" /><circle cx="13" cy="6" r="2" /><circle cx="7" cy="14" r="2" />
+          </svg>
+        </button>
+      </header>
+
+      <div id="offer" class="offer" hidden>
+        <span class="offer-text">This tab: <b id="offer-title"></b></span>
+        <button id="offer-read" class="btn small primary" type="button">Read it</button>
+        <button id="offer-dismiss" class="icon-btn tiny" type="button" aria-label="Dismiss">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
+        </button>
+      </div>
+
+      <div id="status" class="status" hidden role="status"></div>
+
+      <main id="thread" class="thread" aria-live="polite"></main>
+
+      <footer id="composer" class="composer">
+        <div id="quick" class="quick"></div>
+        <div id="chips" class="chips"></div>
+        <div class="input-row">
+          <textarea id="input" rows="1" placeholder="Ask about what you’re reading…" aria-label="Your question"></textarea>
+          <button id="mic-button" class="icon-btn" type="button" title="Dictate" aria-label="Dictate">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="7.5" y="3" width="5" height="9" rx="2.5" /><path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5V18" />
+            </svg>
+          </button>
+          <button id="send-button" class="send" type="button" title="Send" aria-label="Send">
+            <svg class="i-send" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" /></svg>
+            <svg class="i-stop" viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5" /></svg>
+          </button>
+        </div>
+        <div class="under">
+          <button id="model-button" class="model-button" type="button" title="Choose a model"></button>
+          <span id="plan-note" class="plan-note" hidden>
+            Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">Manage usage</a>
+          </span>
+          <button id="voice-button" class="voice-start" type="button" title="Voice chat (Alt+V)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4M6.5 5v10M10 3v14M13.5 6v8M17 8.5v3" /></svg>
+            Talk
+          </button>
+        </div>
+      </footer>
+
+      <section id="voice" class="voice" hidden aria-label="Voice chat">
+        <button id="orb" class="orb" type="button" aria-label="Tap to interrupt">
+          <span class="orb-ring"></span>
+          <span class="orb-core"></span>
+        </button>
+        <div class="voice-text">
+          <div id="voice-state" class="voice-state">Listening</div>
+          <div id="voice-caption" class="voice-caption"></div>
+        </div>
+        <div class="voice-controls">
+          <button id="voice-mute" class="btn small" type="button">Mute</button>
+          <label class="toggle" title="Stop Margin by starting to talk. Works best with headphones.">
+            <input id="voice-barge" type="checkbox" />
+            <span>Interrupt by talking</span>
+          </label>
+          <button id="voice-end" class="btn small danger" type="button">End</button>
+        </div>
+        <div class="voice-hint">Space or tap the circle to interrupt · Esc to end</div>
+      </section>
+    </div>
+
+    <!-- Reading list: add material, switch documents -->
+    <dialog id="add-sheet" class="sheet">
+      <header class="sheet-head">
+        <h2>Reading</h2>
+        <button class="icon-btn" type="button" data-close aria-label="Close">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
+        </button>
+      </header>
+      <div class="sheet-body">
+        <section class="block">
+          <h3>Add</h3>
+          <button id="add-tab" class="row-btn" type="button">
+            <span class="row-main">Read this tab</span>
+            <span class="row-sub" id="add-tab-title"></span>
+          </button>
+          <button id="add-scan" class="row-btn" type="button">
+            <span class="row-main">Find PDFs and slides linked on this page</span>
+            <span class="row-sub">For course pages and reading lists</span>
+          </button>
+          <div id="scan-results" class="scan" hidden></div>
+          <form id="add-link" class="inline-form">
+            <input id="add-link-input" type="text" placeholder="Paste a link or arXiv ID" aria-label="Link or arXiv ID" autocomplete="off" />
+            <button class="btn primary" type="submit">Add</button>
+          </form>
+          <button id="add-file" class="row-btn" type="button">
+            <span class="row-main">Choose a file</span>
+            <span class="row-sub">PDF, PPTX, DOCX, HTML or text. You can also drop files anywhere on this panel.</span>
+          </button>
+          <input id="file-input" type="file" hidden multiple accept=".pdf,.pptx,.docx,.html,.htm,.txt,.md,application/pdf" />
+        </section>
+        <section class="block">
+          <h3>Library</h3>
+          <div id="library" class="library"></div>
+        </section>
+      </div>
+    </dialog>
+
+    <!-- Settings -->
+    <dialog id="settings-sheet" class="sheet">
+      <header class="sheet-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" type="button" data-close aria-label="Close">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
+        </button>
+      </header>
+      <div class="sheet-body">
+        <section class="block" id="model-section">
+          <h3>Model</h3>
+          <div id="provider-tabs" class="tabs" role="tablist"></div>
+          <div id="provider-panel" class="provider-panel"></div>
+        </section>
+
+        <section class="block">
+          <h3>Voice</h3>
+          <label class="field">
+            <span>Speech to text</span>
+            <select id="set-stt">
+              <option value="browser">Chrome built-in (free)</option>
+              <option value="api">API: better with technical terms</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Text to speech</span>
+            <select id="set-tts">
+              <option value="browser">Chrome built-in (free)</option>
+              <option value="api">API: more natural voices</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Language</span>
+            <input id="set-lang" type="text" list="lang-list" spellcheck="false" />
+            <datalist id="lang-list">
+              <option value="en-US"></option><option value="en-GB"></option><option value="zh-CN"></option>
+              <option value="zh-TW"></option><option value="es-ES"></option><option value="fr-FR"></option>
+              <option value="de-DE"></option><option value="ja-JP"></option><option value="ko-KR"></option>
+              <option value="hi-IN"></option><option value="pt-BR"></option>
+            </datalist>
+          </label>
+          <label class="field" id="field-browser-voice">
+            <span>Voice</span>
+            <select id="set-browser-voice"></select>
+          </label>
+          <label class="field">
+            <span>Speed <output id="out-rate"></output></span>
+            <input id="set-rate" type="range" min="0.7" max="1.6" step="0.05" />
+          </label>
+          <label class="field">
+            <span>Wait after you stop talking <output id="out-silence"></output></span>
+            <input id="set-silence" type="range" min="700" max="3500" step="100" />
+          </label>
+          <label class="toggle">
+            <input id="set-barge" type="checkbox" />
+            <span>Interrupt by talking (use headphones, or it may hear itself)</span>
+          </label>
+          <div id="voice-api" class="subblock">
+            <p class="hint">
+              API voice uses an OpenAI-compatible audio endpoint. Leave the endpoint and key empty to use your OpenAI API key from above.
+            </p>
+            <label class="field"><span>Endpoint</span><input id="set-voice-base" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" /></label>
+            <label class="field"><span>Key</span><input id="set-voice-key" type="password" placeholder="Uses OpenAI key" autocomplete="off" /></label>
+            <label class="field"><span>Transcription model</span><input id="set-stt-model" type="text" spellcheck="false" /></label>
+            <label class="field"><span>Speech model</span><input id="set-tts-model" type="text" spellcheck="false" /></label>
+            <label class="field"><span>Speech voice</span><input id="set-tts-voice" type="text" spellcheck="false" /></label>
+          </div>
+          <button id="voice-test" class="btn small" type="button">Play a test sentence</button>
+        </section>
+
+        <section class="block">
+          <h3>Tutor</h3>
+          <label class="field">
+            <span>Style</span>
+            <select id="set-style">
+              <option value="explain">Explain directly</option>
+              <option value="socratic">Guide me with questions</option>
+              <option value="simple">Plain language first</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Show the model the page image</span>
+            <select id="set-image">
+              <option value="auto">When the page is mostly figures or slides</option>
+              <option value="always">Always (uses more tokens)</option>
+              <option value="never">Never</option>
+            </select>
+          </label>
+          <label class="toggle">
+            <input id="set-reader" type="checkbox" />
+            <span>Open PDFs in the Margin reader, so answers follow the page you’re on</span>
+          </label>
+        </section>
+
+        <section class="block">
+          <h3>This conversation</h3>
+          <div class="button-row">
+            <button id="export-chat" class="btn small" type="button">Export as Markdown</button>
+            <button id="clear-chat" class="btn small danger" type="button">Clear conversation</button>
+          </div>
+          <p class="hint">Keys, sign-ins, documents and conversations are stored only in this browser profile.</p>
+        </section>
+      </div>
+    </dialog>
+
+    <!-- First ChatGPT sign-in confirmation -->
+    <dialog id="welcome" class="modal">
+      <h2>You’re using your ChatGPT plan</h2>
+      <p>
+        Questions you ask in Margin now use the usage included in your ChatGPT plan or credits. You can review and limit it
+        any time in ChatGPT settings under Usage.
+      </p>
+      <button class="btn primary" type="button" data-close>Got it</button>
+    </dialog>
+
+    <div id="drop" class="drop" hidden>Drop to read with Margin</div>
+    <div id="toast" class="toast" hidden role="alert"></div>
+
+    <script src="vendor/readability/Readability.js"></script>
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>

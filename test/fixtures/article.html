@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>How Hash Tables Work</title></head>
+<body>
+<nav><a href="/">Home</a> <a href="/about">About</a></nav>
+<article>
+<h1>How Hash Tables Work</h1>
+<p>A hash table stores key-value pairs so that lookups take constant time on average. It does this by turning each key into an index with a hash function, then keeping the value in an array slot at that index.</p>
+<h2>Collisions</h2>
+<p>Two different keys can hash to the same slot. This is called a collision. Separate chaining resolves collisions by keeping a small list in every slot, while open addressing probes for the next free slot.</p>
+<p>The load factor is the number of stored entries divided by the number of slots. When it grows past a threshold, usually around three quarters, the table is resized and every entry is rehashed.</p>
+<h2>Why it is fast</h2>
+<ul><li>Computing a hash takes time independent of the table size.</li><li>With a good hash function the chains stay short.</li></ul>
+<p>In the worst case, when every key collides, lookups degrade to linear time. Randomised hash functions make that worst case unlikely in practice, which is why hash tables are the default dictionary in most languages.</p>
+</article>
+<footer>Copyright Example Press</footer>
+</body>
+</html>

@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Margin — voice study companion",
+  "short_name": "Margin",
+  "version": "0.1.0",
+  "description": "Talk through papers and lecture slides while you read them. Voice or text, with ChatGPT, Claude, or any model.",
+  "minimum_chrome_version": "130",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open Margin",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "scripting",
+    "contextMenus",
+    "identity",
+    "webNavigation"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+M" },
+      "description": "Open Margin"
+    },
+    "toggle-voice": {
+      "suggested_key": { "default": "Alt+V" },
+      "description": "Start or stop voice chat"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

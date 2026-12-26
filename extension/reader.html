@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Margin reader</title>
+    <link rel="stylesheet" href="vendor/pdfjs/web/pdf_viewer.css" />
+    <link rel="stylesheet" href="reader.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <span class="mark" aria-hidden="true"></span>
+      <h1 id="title">Loading…</h1>
+      <div class="group">
+        <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="zoom-fit" type="button" title="Fit width">Fit</button>
+        <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+      </div>
+      <label class="pages">
+        <input id="page" type="number" min="1" value="1" aria-label="Page" />
+        <span id="count">/ –</span>
+      </label>
+      <button id="ask-panel" class="ask" type="button">Ask Margin</button>
+    </header>
+
+    <div id="container" class="container" tabindex="0">
+      <div id="viewer" class="pdfViewer"></div>
+    </div>
+
+    <button id="ask-selection" class="ask floating" type="button" hidden>Ask about this</button>
+    <div id="message" class="message" hidden></div>
+
+    <script type="module" src="reader.js"></script>
+  </body>
+</html>

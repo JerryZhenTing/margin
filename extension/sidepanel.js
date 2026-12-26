@@ -1,7 +1,7 @@
 // Margin side panel: the conversation, the reading list, settings and voice.
 
 import { loadSettings, saveSettings, Docs, Files, Chats } from './src/store.js';
-import { PROVIDERS, listModels, streamChat, ProviderError, isAbort, isConfigured } from './src/providers.js';
+import { PROVIDERS, listModels, streamChat, ProviderError, isAbort, isConfigured, effortOptions, chosenEffort } from './src/providers.js';
 import * as chatgpt from './src/chatgpt-auth.js';
 import { signInWithOpenRouter } from './src/openrouter-auth.js';
 import { importFromTab, importFromUrl, importFile, findFilesInTab, renderPageImage, UNIT_LABEL } from './src/documents.js';
@@ -12,6 +12,8 @@ import { VoiceSession, dictate, micPermission, voiceApi, browserSttAvailable, li
 const $ = (id) => document.getElementById(id);
 const READER_URL = chrome.runtime.getURL('reader.html');
 const KIND_LABEL = { pdf: 'PDF', pptx: 'Slides', docx: 'Doc', web: 'Web', text: 'Text' };
+const EFFORT_LABEL = { none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'extra high', max: 'max' };
+const effortName = (level) => EFFORT_LABEL[level] || level;
 
 const state = {
   settings: null,
@@ -322,12 +324,53 @@ function renderComposer() {
   }
   $('chips').replaceChildren(...chips);
 
-  $('model-button').textContent = id ? `${PROVIDERS[id].label} · ${providerCfg(id).model || 'choose a model'}` : 'Connect a model';
+  // The provider name is dropped by CSS when the panel is narrow; the model ID is what matters.
+  const modelButton = $('model-button');
+  if (id) {
+    const model = providerCfg(id).model || 'choose a model';
+    modelButton.replaceChildren(el('span', { class: 'provider', text: `${PROVIDERS[id].label} · ` }), el('span', { text: model }));
+    modelButton.title = `${PROVIDERS[id].label} · ${model}. Click to change.`;
+  } else {
+    modelButton.textContent = 'Connect a model';
+    modelButton.title = 'Choose a model';
+  }
+  const effortSelect = $('effort-select');
+  effortSelect.hidden = !id || !fillEffortSelect(effortSelect, id, 'effort: ');
   $('plan-note').hidden = id !== 'chatgpt';
   $('composer').classList.toggle('busy', state.busy);
   $('send-button').title = state.busy ? 'Stop' : 'Send';
   $('send-button').disabled = !state.busy && !$('input').value.trim();
   $('input').placeholder = doc ? `Ask about “${doc.title.slice(0, 40)}${doc.title.length > 40 ? '…' : ''}”` : 'Ask anything, or load something to read';
+}
+
+/**
+ * Fills a <select> with the effort levels the provider's selected model offers.
+ * Returns false when that model has no effort setting.
+ */
+function fillEffortSelect(select, id, prefix = '') {
+  const { levels, standard } = effortOptions(id, state.settings);
+  if (!levels.length) return false;
+  const chosen = chosenEffort(id, state.settings);
+  // When the model's own default level is known, that level stands for "send nothing";
+  // otherwise a separate "default" entry does.
+  const knownDefault = levels.includes(standard) ? standard : '';
+  const value = chosen === knownDefault ? '' : chosen;
+  select.replaceChildren(
+    ...(knownDefault ? [] : [el('option', { value: '', text: `${prefix}default` })]),
+    ...levels.map((level) =>
+      el('option', { value: level === knownDefault ? '' : level, text: `${prefix}${effortName(level)}${level === knownDefault && !prefix ? ' (model default)' : ''}` }),
+    ),
+  );
+  select.value = value;
+  select.classList.toggle('set', Boolean(value));
+  return true;
+}
+
+async function setEffort(id, value) {
+  providerCfg(id).effort = value;
+  await persist();
+  renderComposer();
+  if ($('settings-sheet').open) renderProviders();
 }
 
 function renderAll() {
@@ -583,7 +626,8 @@ async function send(text, { voice = false } = {}) {
   const image = wantsImage() ? await renderPageImage(doc, page) : null;
 
   const question = { role: 'user', text, ctx, page, selection: selection ? selection.slice(0, 280) : '', hasImage: Boolean(image), voice, at: Date.now() };
-  const answer = { role: 'assistant', text: '', pending: true, model: `${PROVIDERS[id].label} · ${providerCfg(id).model || ''}`, at: Date.now() };
+  const effort = chosenEffort(id, state.settings);
+  const answer = { role: 'assistant', text: '', pending: true, model: `${PROVIDERS[id].label} · ${providerCfg(id).model || ''}${effort ? ` · ${effortName(effort)} effort` : ''}`, at: Date.now() };
   state.chat.messages.push(question);
   const messages = apiMessages(excerpts, image);
   state.chat.messages.push(answer);
@@ -798,22 +842,24 @@ function pickDefaultModel(id, models) {
   return ids[0] || ''; // ChatGPT and OpenRouter list their recommended models first
 }
 
-async function refreshModels(id) {
+/** Reloads a provider's model list. `keepModel` leaves a hand-typed model ID alone even if it is not listed. */
+async function refreshModels(id, { keepModel = false } = {}) {
   const cfg = providerCfg(id);
   const models = await listModels(id, state.settings);
   cfg.models = models.slice(0, 800);
-  if (!cfg.model || !models.some((m) => m.id === cfg.model)) cfg.model = pickDefaultModel(id, models);
+  cfg.effortsChecked = true;
+  if (!cfg.model || (!keepModel && !models.some((m) => m.id === cfg.model))) cfg.model = pickDefaultModel(id, models);
   await persist();
 }
 
-async function connect(id, work) {
+async function connect(id, work, options) {
   state.panelError = '';
   state.panelBusy = 'Connecting…';
   renderProviders();
   const before = structuredClone(providerCfg(id));
   try {
     await work();
-    await refreshModels(id);
+    await refreshModels(id, options);
     state.settings.activeProvider = id;
     state.draft = null;
     await persist();
@@ -866,13 +912,35 @@ function modelList(id) {
       el('input', { name: 'model', type: 'text', placeholder: 'Or type a model ID', value: all.some((m) => m.id === cfg.model) ? '' : cfg.model || '', spellcheck: 'false' }),
       el('button', { class: 'btn', type: 'submit', text: 'Use' }),
     ),
+    effortField(id),
     el(
       'div',
       { class: 'button-row' },
       !isActive && cfg.model && el('button', { class: 'btn small primary', type: 'button', text: `Use ${PROVIDERS[id].label}`, onclick: () => chooseModel(id, cfg.model) }),
-      el('button', { class: 'btn small', type: 'button', text: 'Refresh models', onclick: () => connect(id, async () => {}) }),
+      el('button', { class: 'btn small', type: 'button', text: 'Refresh models', onclick: () => connect(id, async () => {}, { keepModel: true }) }),
     ),
   ];
+}
+
+/** The effort picker for a provider's selected model, with what is known about its levels. */
+function effortField(id) {
+  const cfg = providerCfg(id);
+  if (!cfg.model) return null;
+  const { levels, known, standard } = effortOptions(id, state.settings);
+  if (!levels.length) return el('p', { class: 'hint', text: `${cfg.model} has no effort setting.` });
+  const select = el('select', { 'aria-label': 'Effort', onchange: (e) => setEffort(id, e.target.value) });
+  fillEffortSelect(select, id);
+  const hint = known
+    ? `${cfg.model} offers: ${levels.map(effortName).join(', ')}.${standard ? ` Its default is ${effortName(standard)}.` : ''} Higher levels think longer, so they are slower and use more of your usage.`
+    : 'How hard the model thinks before answering. This provider does not say which levels each model takes; if one is refused, Margin answers at the model’s default and tells you.';
+  return el('div', {}, el('label', { class: 'field' }, el('span', { text: 'Effort' }), select), el('p', { class: 'hint', text: hint }));
+}
+
+/** "low–max": the span of effort levels a model offers, for the model list. */
+function effortSpan(model) {
+  if (!Array.isArray(model.efforts)) return '';
+  if (!model.efforts.length) return 'no effort setting';
+  return model.efforts.length === 1 ? `effort: ${effortName(model.efforts[0])}` : `effort: ${effortName(model.efforts[0])}–${effortName(model.efforts.at(-1))}`;
 }
 
 function modelRows(id, models) {
@@ -886,7 +954,7 @@ function modelRows(id, models) {
         'button',
         { type: 'button', role: 'radio', 'aria-checked': String(active && cfg.model === m.id), onclick: () => chooseModel(id, m.id) },
         el('span', { text: m.id }),
-        m.label && m.label !== m.id && el('small', { text: m.label }),
+        el('small', { text: [m.label !== m.id && m.label, effortSpan(m)].filter(Boolean).join(' · ') }),
       ),
     ),
   );
@@ -1018,27 +1086,6 @@ function keyPanel(id) {
       ),
       el('div', { class: 'button-row' }, el('button', { class: 'btn primary', type: 'submit', text: connected ? 'Update' : 'Connect' })),
     ),
-    id === 'anthropic' &&
-      connected &&
-      el(
-        'label',
-        { class: 'field' },
-        el('span', { text: 'Thinking effort' }),
-        el(
-          'select',
-          {
-            onchange: async (e) => {
-              cfg.effort = e.target.value;
-              await persist();
-            },
-          },
-          ...[
-            ['low', 'Low: fastest, best for voice'],
-            ['medium', 'Medium'],
-            ['high', 'High: slowest, most thorough'],
-          ].map(([value, label]) => el('option', { value, selected: (cfg.effort || 'medium') === value, text: label })),
-        ),
-      ),
     ...(connected ? modelList(id) : []),
     id === 'custom' && el('p', { class: 'hint', text: 'For Ollama, start it with OLLAMA_ORIGINS="chrome-extension://*" if requests are refused.' }),
     connected &&
@@ -1263,6 +1310,7 @@ function wireEvents() {
   $('mic-button').addEventListener('click', toggleDictation);
   $('voice-button').addEventListener('click', startVoice);
   $('model-button').addEventListener('click', () => openSettings());
+  $('effort-select').addEventListener('change', (e) => setEffort(activeProvider(), e.target.value));
   $('settings-button').addEventListener('click', () => openSettings());
   $('doc-button').addEventListener('click', openAddSheet);
   $('add-button').addEventListener('click', openAddSheet);
@@ -1427,6 +1475,13 @@ async function init() {
   await takePending();
   fillBrowserVoices();
   $('input').focus();
+
+  // Model lists saved by an earlier version carry no effort levels; fetch them once, quietly.
+  const id = activeProvider();
+  const saved = id ? providerCfg(id).models || [] : [];
+  if (['anthropic', 'openrouter', 'chatgpt'].includes(id) && saved.length && !providerCfg(id).effortsChecked) {
+    refreshModels(id, { keepModel: true }).then(renderComposer, () => {});
+  }
 }
 
 init().catch((err) => {

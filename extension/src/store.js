@@ -5,12 +5,13 @@
 export const DEFAULT_SETTINGS = {
   activeProvider: '',
   providers: {
-    chatgpt: { model: '' },
-    anthropic: { apiKey: '', model: 'claude-opus-5-6', effort: 'medium' },
-    openai: { apiKey: '', model: '' },
-    openrouter: { apiKey: '', model: '' },
-    gemini: { apiKey: '', model: '' },
-    custom: { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '' },
+    // effort: '' lets the model use its own default; otherwise one of the levels it offers.
+    chatgpt: { model: '', effort: '' },
+    anthropic: { apiKey: '', model: 'claude-opus-5-6', effort: '' },
+    openai: { apiKey: '', model: '', effort: '' },
+    openrouter: { apiKey: '', model: '', effort: '' },
+    gemini: { apiKey: '', model: '', effort: '' },
+    custom: { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '', effort: '' },
   },
   voice: {
     stt: 'browser', // 'browser' (Web Speech API) | 'api' (OpenAI-compatible /audio/transcriptions)

@@ -54,13 +54,14 @@
         </div>
         <div class="under">
           <button id="model-button" class="model-button" type="button" title="Choose a model"></button>
-          <span id="plan-note" class="plan-note" hidden>
-            Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">Manage usage</a>
-          </span>
+          <select id="effort-select" class="effort-select" hidden aria-label="Effort" title="Effort: how hard the model thinks before it answers. Higher is slower and uses more of your usage."></select>
           <button id="voice-button" class="voice-start" type="button" title="Voice chat (Alt+V)">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4M6.5 5v10M10 3v14M13.5 6v8M17 8.5v3" /></svg>
             Talk
           </button>
+        </div>
+        <div id="plan-note" class="plan-note" hidden>
+          Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">Manage usage</a>
         </div>
       </footer>
 

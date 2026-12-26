@@ -108,6 +108,8 @@ export async function startMockServer({ port = 0 } = {}) {
           state.failNext = null;
           return json(res, failure.status, { error: { message: failure.message } });
         }
+        // Like real APIs, not every model takes every effort level.
+        if (body.reasoning_effort === 'max') return json(res, 400, { error: { message: "Unsupported value: 'max' is not supported with this model.", code: 'unsupported_value' } });
         const send = sse(res);
         for (const piece of pieces(REPLY)) {
           send({ choices: [{ index: 0, delta: { content: piece } }] });
@@ -129,19 +131,28 @@ export async function startMockServer({ port = 0 } = {}) {
         if (req.headers['x-api-key'] !== 'sk-ant-test' && req.headers.authorization !== 'Bearer sk-ant-test') {
           return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
         }
+        const effort = (...levels) => ({
+          supported: levels.length > 0,
+          ...Object.fromEntries(['low', 'medium', 'high', 'xhigh', 'max'].map((l) => [l, { supported: levels.includes(l) }])),
+        });
+        const model = (id, display_name, max_tokens, levels) => ({ type: 'model', id, display_name, created_at: '2026-10-01T00:00:00Z', max_tokens, max_input_tokens: 1000000, capabilities: { effort: effort(...levels) } });
         return json(res, 200, {
           data: [
-            { type: 'model', id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', created_at: '2026-11-01T00:00:00Z', max_tokens: 128000, max_input_tokens: 1000000 },
-            { type: 'model', id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5', created_at: '2026-10-01T00:00:00Z', max_tokens: 128000, max_input_tokens: 1000000 },
+            model('claude-opus-5-6', 'Claude Opus 5.6', 128000, ['low', 'medium', 'high', 'xhigh', 'max']),
+            model('claude-sonnet-4-6', 'Claude Sonnet 4.6', 64000, ['low', 'medium', 'high', 'max']),
+            model('claude-haiku-4-5', 'Claude Haiku 4.5', 64000, []),
           ],
           has_more: false,
           first_id: 'claude-opus-5-6',
-          last_id: 'claude-haiku-5-5',
+          last_id: 'claude-haiku-4-5',
         });
       }
       if (url.pathname === '/anthropic/v1/messages') {
         if (state.rejectFallbacks && body.fallbacks) {
           return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'fallbacks: not available for this organization' } });
+        }
+        if (state.rejectEffort && body.output_config?.effort === state.rejectEffort) {
+          return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: `output_config.effort: ${state.rejectEffort} is not supported by this model` } });
         }
         const send = sse(res);
         const usage = { input_tokens: 12, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -214,7 +225,13 @@ export async function startMockServer({ port = 0 } = {}) {
         if (!/^Bearer access-/.test(req.headers.authorization || '')) return json(res, 401, { detail: 'not signed in' });
         return json(res, 200, {
           models: [
-            { slug: 'gpt-mock-sol', display_name: 'GPT Mock Sol', visibility: 'list' },
+            {
+              slug: 'gpt-mock-sol',
+              display_name: 'GPT Mock Sol',
+              visibility: 'list',
+              default_reasoning_level: 'medium',
+              supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }],
+            },
             { slug: 'gpt-mock-hidden', display_name: 'Hidden', visibility: 'hide' },
           ],
         });

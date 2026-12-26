@@ -38,6 +38,8 @@ Open the side panel, then **Settings → Model**.
 
 Margin lists the models your account can use; pick one, or type a model ID. You can connect several providers and switch between them from the model name under the text box.
 
+**Effort.** Next to the model name is an effort picker: how hard the model thinks before it answers. Higher levels are slower and use more of your usage. Where the provider publishes them (Claude, OpenRouter, and the ChatGPT model list), Margin offers exactly the levels the selected model supports and shows its default; elsewhere it offers the general list. If a model refuses a level, Margin answers at that model's default and tells you. The same picker, with an explanation, is under **Settings → Model**.
+
 Claude defaults to Claude Opus 5.6, which requires your Console organization to keep the default 30-day data retention. Requests to current Claude models ask the API to fall back to another Claude model if a safety classifier declines a question.
 
 ## Load something to read

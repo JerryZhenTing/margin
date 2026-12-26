@@ -116,6 +116,7 @@ const setMock = (patch) => Object.assign(mock.state, patch);
 const text = (selector, page = panel) => page.locator(selector).first().innerText();
 /** Text as written in the DOM, ignoring CSS such as text-transform. */
 const label = async (selector, page = panel) => ((await page.locator(selector).first().textContent()) || '').trim();
+const effortChoices = () => panel.locator('#effort-select option').allTextContents();
 const run = (name) => !only.length || only.includes(name);
 
 /** Asks a question through the composer and waits for the reply to finish. */
@@ -162,7 +163,12 @@ try {
   check('models are listed from the endpoint', (await panel.locator('#provider-panel .models button').count()) === 3);
   await shot(panel, '02-settings');
   await closeSheets();
-  check('composer shows the connected model', (await text('#model-button')) === 'Custom / local · mock-large');
+  check('composer shows the connected model', (await label('#model-button')) === 'Custom / local · mock-large');
+  check(
+    'effort: picker sits next to the model name, on "default"',
+    (await panel.locator('#effort-select').isVisible()) && (await effortChoices()).join('|') === 'effort: default|effort: none|effort: minimal|effort: low|effort: medium|effort: high|effort: extra high|effort: max',
+    (await effortChoices()).join('|'),
+  );
 
   // ------------------------------------------------------ add a PDF by link
   await panel.click('#add-button');
@@ -183,6 +189,7 @@ try {
   check('request: document sent with page markers', /<page n="2">[\s\S]*Scaled dot-product attention/.test(req.messages[0].content));
   check('request: written-answer style', /Use Markdown/.test(req.messages[0].content) && !/spoken conversation/.test(req.messages[0].content));
   check('request: the question is the user turn', req.messages.at(-1).content === 'What is the key idea?' && req.stream === true);
+  check('effort: nothing is sent while the picker is on default', !('reasoning_effort' in req) && !('reasoning' in req));
   await shot(panel, '04-answer');
 
   await panel.reload();
@@ -325,6 +332,32 @@ try {
   check('the failed turn is not kept in the thread', !(await panel.locator('.turn.user', { hasText: 'Will this fail?' }).count()));
   await panel.fill('#input', '');
 
+  // ------------------------------------------------------------- effort
+  await panel.selectOption('#effort-select', 'low');
+  await ask('Answer quickly');
+  req = lastRequest('/v1/chat/completions').body;
+  check('effort: the chosen level is sent to OpenAI-compatible APIs', req.reasoning_effort === 'low');
+  check('effort: the answer records the level it was given', /low effort/.test(await panel.locator('.turn.assistant .meta').last().textContent()));
+  await panel.selectOption('#effort-select', 'max');
+  await ask('Think as hard as you can');
+  const attempts = mock.log.filter((r) => r.path === '/v1/chat/completions').slice(-2).map((r) => r.body.reasoning_effort);
+  check('effort: a refused level is retried at the model default', attempts[0] === 'max' && attempts[1] === undefined, JSON.stringify(attempts));
+  check('effort: the user is told the level was refused', /would not accept effort “max”/.test(await panel.locator('.turn.assistant .note').last().innerText()));
+  await panel.selectOption('#effort-select', '');
+  const mapped = await panel.evaluate(async () => {
+    const { openRouterEfforts } = await import('./src/providers.js');
+    return [
+      openRouterEfforts({ supported_parameters: ['reasoning'], reasoning: { supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low'], default_effort: 'max' } }),
+      openRouterEfforts({ supported_parameters: ['temperature'], reasoning: { mandatory: false } }),
+      openRouterEfforts({ supported_parameters: ['reasoning'] }),
+    ];
+  });
+  check(
+    'effort: OpenRouter model list is read for supported levels',
+    mapped[0].efforts.join() === 'low,medium,high,xhigh,max' && mapped[0].defaultEffort === 'max' && mapped[1].efforts.length === 0 && !('efforts' in mapped[2]),
+    JSON.stringify(mapped),
+  );
+
   // -------------------------------------------------- Claude via the SDK
   if (run('claude') || !only.length) {
     await panel.evaluate(async (origin) => {
@@ -347,7 +380,38 @@ try {
     req = lastRequest('/anthropic/v1/messages');
     check('Claude: reply streams through the SDK', /attention/.test(await panel.locator('.turn.assistant .body').last().innerText()));
     check('Claude: document block is marked for caching', req.body.system[0].cache_control?.type === 'ephemeral' && /Gradient Descent/.test(req.body.system[0].text));
-    check('Claude: effort set, refusal fallbacks requested', req.body.output_config?.effort === 'medium' && req.body.fallbacks === 'default' && /server-side-fallback-2026-07-01/.test(req.beta), JSON.stringify({ oc: req.body.output_config, fb: req.body.fallbacks, beta: req.beta }));
+    check('Claude: refusal fallbacks requested; no effort sent on default', !('output_config' in req.body) && req.body.fallbacks === 'default' && /server-side-fallback-2026-07-01/.test(req.beta), JSON.stringify({ oc: req.body.output_config, fb: req.body.fallbacks, beta: req.beta }));
+    const shownEffort = async () => ((await panel.locator('#effort-select option:checked').textContent()) || '').trim();
+    check('Claude effort: levels come from the model list', (await effortChoices()).join('|') === 'effort: low|effort: medium|effort: high|effort: extra high|effort: max', (await effortChoices()).join('|'));
+    check('Claude effort: the model’s own default level is shown selected', (await shownEffort()) === 'effort: medium' && (await panel.inputValue('#effort-select')) === '', await shownEffort());
+    await panel.selectOption('#effort-select', 'high');
+    await ask('Now think harder');
+    req = lastRequest('/anthropic/v1/messages');
+    check('Claude effort: the chosen level is sent as output_config.effort', req.body.output_config?.effort === 'high' && req.body.fallbacks === 'default');
+    await openSettings('Claude');
+    check('Claude effort: settings explain what the model offers', /claude-opus-5-6 offers: low, medium, high, extra high, max\. Its default is medium/.test(await text('#provider-panel')));
+    check('Claude effort: the model list shows each model’s range', /effort: low–max/.test(await text('#provider-panel .models button[aria-checked="true"]')) && /no effort setting/.test(await panel.locator('#provider-panel .models button', { hasText: 'claude-haiku-4-5' }).innerText()));
+    await panel.locator('#provider-panel .models button', { hasText: 'claude-sonnet-4-6' }).click();
+    await closeSheets();
+    check('Claude effort: a level the new model lacks is not offered', (await effortChoices()).join('|') === 'effort: low|effort: medium|effort: high|effort: max' && (await shownEffort()) === 'effort: high', `${(await effortChoices()).join('|')} / ${await shownEffort()}`);
+    await openSettings('Claude');
+    await panel.locator('#provider-panel .models button', { hasText: 'claude-haiku-4-5' }).click();
+    check('Claude effort: settings say when a model has none', /claude-haiku-4-5 has no effort setting/.test(await text('#provider-panel')));
+    await closeSheets();
+    check('Claude effort: picker is hidden for a model without effort', await panel.locator('#effort-select').isHidden());
+    await ask('No effort here');
+    check('Claude effort: nothing is sent to a model without effort', !('output_config' in lastRequest('/anthropic/v1/messages').body));
+    await openSettings('Claude');
+    await panel.locator('#provider-panel .models button', { hasText: 'claude-opus-5-6' }).click();
+    await closeSheets();
+    check('Claude effort: the earlier choice returns with the model', (await panel.inputValue('#effort-select')) === 'high');
+    setMock({ rejectEffort: 'max' });
+    await panel.selectOption('#effort-select', 'max');
+    await ask('Maximum effort please');
+    const tries = mock.log.filter((r) => r.path === '/anthropic/v1/messages').slice(-3).map((r) => `${r.body.fallbacks || '-'}/${r.body.output_config?.effort || '-'}`);
+    check('Claude effort: a refused level falls back to the model default', tries.join(' ') === 'default/max -/max -/-' && /would not accept effort “max”/.test(await panel.locator('.turn.assistant .note').last().innerText()), tries.join(' '));
+    setMock({ rejectEffort: null });
+    await panel.selectOption('#effort-select', '');
     check('Claude: no thinking or sampling parameters sent', !('thinking' in req.body) && !('temperature' in req.body));
     check('Claude: browser requests carry the direct-access header', req.direct === 'true', JSON.stringify({ origin: req.origin, direct: req.direct }));
     setMock({ rejectFallbacks: true });
@@ -406,7 +470,12 @@ try {
     req = lastRequest('/chatgpt/responses');
     check('ChatGPT: Responses request is stateless and streamed', req.body.store === false && req.body.stream === true && /^Bearer access-/.test(req.auth));
     check('ChatGPT: instructions carry the document, input carries the turns', /Gradient Descent/.test(req.body.instructions) && Array.isArray(req.body.input) && req.body.input.at(-1).role === 'user');
-    check('ChatGPT: no unsupported fields sent', !('max_output_tokens' in req.body) && !('temperature' in req.body) && !('previous_response_id' in req.body));
+    check('ChatGPT: no unsupported fields sent', !('max_output_tokens' in req.body) && !('temperature' in req.body) && !('previous_response_id' in req.body) && !('reasoning' in req.body));
+    check('ChatGPT effort: levels listed for the model are offered', (await effortChoices()).join('|') === 'effort: low|effort: medium|effort: high', (await effortChoices()).join('|'));
+    await panel.selectOption('#effort-select', 'high');
+    await ask('Think it through');
+    check('ChatGPT effort: sent as reasoning.effort', lastRequest('/chatgpt/responses').body.reasoning?.effort === 'high');
+    await panel.selectOption('#effort-select', '');
 
     // token refresh
     await panel.evaluate(async () => {
@@ -444,7 +513,7 @@ try {
       await chrome.storage.local.set({ settings });
     }, O);
     await panel.reload();
-    await until(async () => (await text('#model-button')) === 'Custom / local · mock-large', { label: 'custom provider active' });
+    await until(async () => (await label('#model-button')) === 'Custom / local · mock-large', { label: 'custom provider active' });
     const turnsBefore = await panel.locator('.turn.user').count();
     setMock({ ttsMs: 1200 });
     // Record every state change in the page itself; "thinking" can be too brief to catch by polling.
@@ -499,7 +568,7 @@ try {
       await chrome.storage.local.set({ settings });
     });
     await panel.reload();
-    await until(async () => (await text('#model-button')) === 'Custom / local · mock-large', { label: 'reload' });
+    await until(async () => (await label('#model-button')) === 'Custom / local · mock-large', { label: 'reload' });
     await panel.click('#voice-button');
     const outcome = await until(
       async () => {

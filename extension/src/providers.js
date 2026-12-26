@@ -78,6 +78,46 @@ export function isConfigured(id, settings) {
   return Boolean(cfg.apiKey);
 }
 
+// ------------------------------------------------------------------- effort
+//
+// "Effort" is how hard a model thinks before it answers. Every provider has the
+// idea but names and scopes it differently:
+//   Claude            output_config.effort   low … max      (per-model support in the Models API)
+//   OpenAI, Gemini…   reasoning_effort       none … max     (Chat Completions)
+//   OpenRouter        reasoning.effort       none … max     (per-model support in its model list)
+//   ChatGPT sign-in   reasoning.effort       (Responses API)
+// An empty choice means "send nothing and let the model use its default".
+
+export const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const sortEfforts = (levels) => EFFORT_ORDER.filter((level) => levels.includes(level));
+
+// Shown when a provider does not say which levels a model takes.
+const GENERIC_EFFORTS = {
+  anthropic: ['low', 'medium', 'high', 'xhigh', 'max'],
+  gemini: ['none', 'minimal', 'low', 'medium', 'high'],
+};
+
+/**
+ * The effort levels to offer for the selected model.
+ * `known` is true when the provider told us; otherwise the list is a best guess.
+ */
+export function effortOptions(id, settings) {
+  const cfg = settings.providers[id];
+  if (!cfg || !PROVIDERS[id]) return { levels: [], known: true };
+  const model = (cfg.models || []).find((m) => m.id === cfg.model);
+  if (Array.isArray(model?.efforts)) return { levels: model.efforts, known: true, standard: model.defaultEffort || '' };
+  if (id === 'anthropic' && cfg.model && !CLAUDE_EFFORT.test(cfg.model)) return { levels: [], known: true };
+  return { levels: GENERIC_EFFORTS[id] || EFFORT_ORDER, known: false, standard: model?.defaultEffort || '' };
+}
+
+/** The saved effort, if the selected model offers it; otherwise '' (model default). */
+export function chosenEffort(id, settings) {
+  const effort = settings.providers[id]?.effort || '';
+  return effort && effortOptions(id, settings).levels.includes(effort) ? effort : '';
+}
+
+const effortRefused = (effort) => `This model would not accept effort “${effort}”, so it answered at its default level.`;
+
 // ------------------------------------------------------------- SSE plumbing
 
 /** Parses a fetch Response body as server-sent events. */
@@ -159,6 +199,17 @@ async function compatError(res, label) {
 // OpenAI's /models lists every model family; keep the ones that chat.
 const OPENAI_NON_CHAT = /embedding|whisper|tts|transcribe|realtime|audio|image|dall-e|moderation|sora|davinci|babbage|search|computer-use|codex/i;
 
+/** OpenRouter's model list says which effort levels each model takes. */
+export function openRouterEfforts(model) {
+  const reasoning = model.reasoning;
+  const parameters = model.supported_parameters || [];
+  if (Array.isArray(reasoning?.supported_efforts)) {
+    return { efforts: sortEfforts(reasoning.supported_efforts), defaultEffort: reasoning.default_effort || undefined };
+  }
+  if (!parameters.includes('reasoning') && !parameters.includes('reasoning_effort')) return { efforts: [] };
+  return {}; // takes an effort, levels not stated
+}
+
 async function compatListModels(id, settings) {
   const { baseUrl, headers } = compatConfig(id, settings);
   let res;
@@ -172,7 +223,8 @@ async function compatListModels(id, settings) {
   let models = (body.data || body.models || [])
     .map((m) => {
       const raw = m.id || m.name || m.slug;
-      return raw ? { id: String(raw).replace(/^models\//, ''), label: m.name && m.id ? m.name : undefined } : null;
+      if (!raw) return null;
+      return { id: String(raw).replace(/^models\//, ''), label: m.name && m.id ? m.name : undefined, ...(id === 'openrouter' ? openRouterEfforts(m) : {}) };
     })
     .filter(Boolean);
   if (id === 'openai') models = models.filter((m) => !OPENAI_NON_CHAT.test(m.id));
@@ -202,17 +254,30 @@ async function* compatStream(id, settings, request) {
   const { baseUrl, headers, model } = compatConfig(id, settings);
   const label = PROVIDERS[id].label;
   if (!model) throw new ProviderError(`Choose a ${label} model first.`, { action: 'settings' });
+  const messages = compatMessages(request);
+  let effort = chosenEffort(id, settings);
+  let refused = '';
   let res;
-  try {
-    res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ model, messages: compatMessages(request), stream: true }),
-      signal: request.signal,
-    });
-  } catch (err) {
-    if (isAbort(err)) throw err;
-    throw new ProviderError(`Could not reach ${baseUrl} (${err.message}).`);
+  for (;;) {
+    const effortField = !effort ? {} : id === 'openrouter' ? { reasoning: { effort } } : { reasoning_effort: effort };
+    try {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model, messages, stream: true, ...effortField }),
+        signal: request.signal,
+      });
+    } catch (err) {
+      if (isAbort(err)) throw err;
+      throw new ProviderError(`Could not reach ${baseUrl} (${err.message}).`);
+    }
+    // Models differ in which levels they take; a refusal should not cost the user their answer.
+    if (res.status === 400 && effort) {
+      refused = effort;
+      effort = '';
+      continue;
+    }
+    break;
   }
   if (!res.ok) throw await compatError(res, label);
 
@@ -238,7 +303,7 @@ async function* compatStream(id, settings, request) {
   }
   if (finish === 'length') return { note: 'The reply hit the model’s length limit and was cut off.' };
   if (finish === 'content_filter') return { note: 'The provider’s content filter stopped this reply.' };
-  return {};
+  return refused ? { note: effortRefused(refused) } : {};
 }
 
 // ------------------------------------------------------- ChatGPT (Responses API)
@@ -283,7 +348,12 @@ async function chatgptListModels() {
   if (Array.isArray(body.models)) {
     return body.models
       .filter((m) => m.visibility === 'list' || m.visibility === undefined)
-      .map((m) => ({ id: m.slug, label: m.display_name }));
+      .map((m) => {
+        // The catalog may list each model's reasoning levels; use them when it does.
+        const levels = m.supported_reasoning_levels || m.supported_reasoning_efforts;
+        const efforts = Array.isArray(levels) ? sortEfforts(levels.map((l) => (typeof l === 'string' ? l : l?.effort)).filter(Boolean)) : undefined;
+        return { id: m.slug, label: m.display_name, efforts: efforts?.length ? efforts : undefined, defaultEffort: m.default_reasoning_level || m.default_reasoning_effort || undefined };
+      });
   }
   return (body.data || []).map((m) => ({ id: m.id }));
 }
@@ -307,24 +377,35 @@ async function* chatgptStream(settings, request) {
   const model = settings.providers.chatgpt.model;
   if (!model) throw new ProviderError('Choose a ChatGPT model first.', { action: 'settings' });
   const { api } = await chatgpt.endpoints();
+  let effort = chosenEffort('chatgpt', settings);
+  let refused = '';
   let res;
-  try {
-    res = await fetch(`${api}/responses`, {
-      method: 'POST',
-      headers: { ...(await chatgptHeaders()), 'Content-Type': 'application/json' },
-      // Plan-usage requests must be stateless and streamed; see "Preview limitations".
-      body: JSON.stringify({
-        model,
-        instructions: `${request.stable}\n\n${request.style}`,
-        input: responsesInput(request.messages),
-        store: false,
-        stream: true,
-      }),
-      signal: request.signal,
-    });
-  } catch (err) {
-    if (isAbort(err) || err instanceof ProviderError) throw err;
-    throw new ProviderError(`Could not reach ChatGPT (${err.message}).`);
+  for (;;) {
+    try {
+      res = await fetch(`${api}/responses`, {
+        method: 'POST',
+        headers: { ...(await chatgptHeaders()), 'Content-Type': 'application/json' },
+        // Plan-usage requests must be stateless and streamed; see "Preview limitations".
+        body: JSON.stringify({
+          model,
+          instructions: `${request.stable}\n\n${request.style}`,
+          input: responsesInput(request.messages),
+          store: false,
+          stream: true,
+          ...(effort ? { reasoning: { effort } } : {}),
+        }),
+        signal: request.signal,
+      });
+    } catch (err) {
+      if (isAbort(err) || err instanceof ProviderError) throw err;
+      throw new ProviderError(`Could not reach ChatGPT (${err.message}).`);
+    }
+    if (res.status === 400 && effort) {
+      refused = effort;
+      effort = '';
+      continue;
+    }
+    break;
   }
   if (!res.ok) {
     const { message, code, requestId } = await readError(res);
@@ -366,7 +447,7 @@ async function* chatgptStream(settings, request) {
     }
   }
   if (!completed) throw new ProviderError('The connection to ChatGPT dropped before the reply finished.');
-  return { note };
+  return { note: [note, refused && effortRefused(refused)].filter(Boolean).join(' ') || undefined };
 }
 
 // ----------------------------------------------------------------- Claude
@@ -374,8 +455,10 @@ async function* chatgptStream(settings, request) {
 // Models whose safety classifiers can return stop_reason "refusal" and that
 // accept server-side fallbacks, so a declined turn is retried on another model.
 const CLAUDE_FALLBACK = /^claude-(fable-5-[12]|mythos-5-[12]|opus-5(-[56])?|sonnet-5-[56])$/;
-// Models that take output_config.effort.
+// Models that take output_config.effort, for model IDs the Models API has not described to us.
 const CLAUDE_EFFORT = /^claude-((fable|mythos)-|(opus|sonnet|haiku)-5|opus-4-[5-8]|sonnet-4-6)/;
+// Their default is medium; every other effort-capable model defaults to high.
+const CLAUDE_MEDIUM_DEFAULT = /^claude-(opus-5-[56]|sonnet-5-6|haiku-5-5)$/;
 
 function claudeClient(settings) {
   const { apiKey } = settings.providers.anthropic;
@@ -410,7 +493,19 @@ async function claudeListModels(settings) {
   const models = [];
   try {
     for await (const m of client.models.list({ limit: 100 })) {
-      models.push({ id: m.id, label: m.display_name, maxOutput: m.max_tokens });
+      const capability = m.capabilities?.effort;
+      const efforts = !capability
+        ? undefined
+        : capability.supported
+          ? GENERIC_EFFORTS.anthropic.filter((level) => capability[level]?.supported)
+          : [];
+      models.push({
+        id: m.id,
+        label: m.display_name,
+        maxOutput: m.max_tokens,
+        efforts,
+        defaultEffort: efforts?.length ? (CLAUDE_MEDIUM_DEFAULT.test(m.id) ? 'medium' : 'high') : undefined,
+      });
     }
   } catch (err) {
     throw claudeError(err);
@@ -451,16 +546,17 @@ async function* claudeStream(settings, request) {
     ],
     messages: claudeMessages(request.messages),
   };
-  // Thinking is left at the model default (adaptive on current models); effort sets its depth.
-  if (CLAUDE_EFFORT.test(model)) params.output_config = { effort: cfg.effort || 'medium' };
+  // Thinking is left at the model default (adaptive on current models). Effort sets its depth;
+  // with no choice made, nothing is sent and the model uses its own default level.
+  let effort = chosenEffort('anthropic', settings);
+  let refused = '';
 
-  const open = (withFallback) =>
-    withFallback
-      ? client.beta.messages.stream(
-          { ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' },
-          { signal: request.signal },
-        )
-      : client.messages.stream(params, { signal: request.signal });
+  const open = (withFallback) => {
+    const body = effort ? { ...params, output_config: { effort } } : params;
+    return withFallback
+      ? client.beta.messages.stream({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal: request.signal })
+      : client.messages.stream(body, { signal: request.signal });
+  };
 
   let withFallback = CLAUDE_FALLBACK.test(model);
   let yielded = false;
@@ -478,13 +574,21 @@ async function* claudeStream(settings, request) {
         return { note: 'Claude declined to answer this one. Try rephrasing, or pick another model.' };
       }
       if (final.stop_reason === 'max_tokens') return { note: 'The reply hit the length limit and was cut off.' };
-      return {};
+      return refused ? { note: effortRefused(refused) } : {};
     } catch (err) {
       if (isAbort(err)) throw err;
-      // If the account cannot use server-side fallbacks, carry on without them.
-      if (withFallback && !yielded && err instanceof Anthropic.BadRequestError) {
-        withFallback = false;
-        continue;
+      if (!yielded && err instanceof Anthropic.BadRequestError) {
+        // If the account cannot use server-side fallbacks, carry on without them.
+        if (withFallback) {
+          withFallback = false;
+          continue;
+        }
+        // If the model will not take this effort level, answer at its default instead.
+        if (effort) {
+          refused = effort;
+          effort = '';
+          continue;
+        }
       }
       throw claudeError(err);
     }
